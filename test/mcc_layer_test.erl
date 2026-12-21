@@ -29,8 +29,7 @@ resolve_explicit_order_test() ->
                  Layers).
 
 resolve_legacy_then_explicit_test() ->
-    %% Legacy synthesized layer sits FIRST, explicit layers follow in
-    %% declaration order.
+    %% The legacy layer comes first, then explicit layers as declared.
     Specs = [#{name => proposals, file => "/tmp/p.conf",
                format => consult, writable => true}],
     Layers = mcc_store:resolve_layers("/tmp/o.config", undefined, Specs),
@@ -39,8 +38,7 @@ resolve_legacy_then_explicit_test() ->
                  Layers).
 
 resolve_rejects_writable_yaml_test() ->
-    %% v1 restriction: writable => true requires format => consult. The
-    %% offending spec is dropped, others survive.
+    %% Writable layers must be consult; the bad spec is dropped, others kept.
     Specs = [#{name => bad, file => "/tmp/bad.yml",
                format => yaml, writable => true},
              #{name => good, file => "/tmp/good.conf",
@@ -173,16 +171,14 @@ reset_env() ->
     application:unset_env(mcc, yaml_file),
     application:unset_env(mcc, overlay_layers),
     application:unset_env(mcc, overlay_every),
-    %% point legacy defaults at guaranteed-absent files so the always-on
-    %% legacy shim contributes nothing unless a test opts in
+    %% Absent legacy files, so the legacy layer is empty unless a test sets one.
     application:set_env(mcc, overlay_file, "/tmp/mcc-test-absent.config"),
     application:set_env(mcc, yaml_file, "/tmp/mcc-test-absent.yml"),
     application:set_env(mcc, namespaces, [myns, other]).
 
 %%--------------------------------------------------------------------
-%% Legacy shim equivalence: an overlay_file-only config behaves exactly
-%% as the pre-layers code did -- the file's terms merge above app_env
-%% and below os_env/override.
+%% An overlay_file-only config merges above app_env and below
+%% os_env/override.
 %%--------------------------------------------------------------------
 
 legacy_shim_equivalence(Dir) ->
@@ -190,8 +186,7 @@ legacy_shim_equivalence(Dir) ->
         Overlay = filename:join(Dir, "legacy.config"),
         ok = write_config(Overlay, [{myns, [{host, "from.file"}, {port, 9000}]}]),
         application:set_env(mcc, overlay_file, Overlay),
-        %% mcc sources app_env from the application NAMED by the namespace
-        %% (application:get_all_env(myns)), so seed it there.
+        %% app_env is read from the application named by the namespace.
         application:set_env(myns, host, "from.appenv"),
         application:set_env(myns, timeout, 30),
         _ = start_server(),

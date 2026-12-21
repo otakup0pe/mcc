@@ -6,16 +6,8 @@
 #   scripts/verify-erlang-lock [--since FILE] [dep]  # verify; with a baseline,
 #                                                    # also report ref movement
 #
-# This is the post-condition for the dep-bump target: a passing
-# `rebar3 deps` does not guarantee rebar.lock was rewritten, so check by
-# hand.
-#
-# Presence is fatal. NON-MOVEMENT IS NOT, and that asymmetry is
-# deliberate: a dep already sitting at its branch tip correctly does not
-# move, so exiting non-zero on an unchanged ref would turn a legitimate
-# no-op red. --since exists to make the distinction VISIBLE, which a
-# presence-only check cannot do -- it prints "all git deps are locked"
-# just the same after a bump that changed nothing.
+# A missing dep fails; an unchanged ref does not, since a dep already at
+# its tip correctly stays put. --since reports which refs moved.
 
 set -eu
 
@@ -57,15 +49,9 @@ if [ ! -f rebar.config ]; then
     exit 2
 fi
 
-# Emit "<dep> <sha>" for every git dep pinned in rebar.lock.
-#
-# The dep name and its {ref,"..."} land on separate lines for git deps,
-# so we carry the name forward and consume it at the ref. The trailing
-# pkg_hash sections also contain <<"dep">> alongside hex strings, which
-# is why the second rule gates on {ref, rather than on hex alone.
-#
-# A missing rebar.lock is not an error here: --snapshot runs BEFORE the
-# bump, and on a fresh clone there is nothing to baseline yet.
+# Emit "<dep> <sha>" for every git dep pinned in rebar.lock. The name and
+# its {ref,...} are on separate lines, so carry the name forward; matching
+# on {ref, skips the pkg_hash section. No lock yet means an empty baseline.
 lock_refs() {
     [ -f rebar.lock ] || return 0
     awk '
@@ -94,9 +80,7 @@ if [ ! -f rebar.lock ]; then
     exit 2
 fi
 
-# Extract git dep names from rebar.config.
-# Matches lines like:  {dep_name, {git, "..."
-# Whitespace-tolerant. Skips package deps (no {git, ...}).
+# Git dep names from rebar.config lines like {dep_name, {git, "...".
 git_deps=$(awk '
     /\{[[:space:]]*[a-z_]+[[:space:]]*,[[:space:]]*\{[[:space:]]*git[[:space:]]*,/ {
         match($0, /\{[[:space:]]*[a-z_]+/)
@@ -144,9 +128,7 @@ ref_of() {
 
 after=$(lock_refs)
 
-# No baseline: report the refs anyway. They are useful on their own, and
-# printing them means the ref extraction is exercised on every run rather
-# than only during a bump.
+# Without a baseline, print the current refs.
 if [ -z "$since" ]; then
     for dep in $git_deps; do
         if [ -n "$target" ] && [ "$dep" != "$target" ]; then
@@ -180,8 +162,7 @@ for dep in $git_deps; do
     after_ref=$(ref_of "$dep" "$after")
 
     if [ -z "$after_ref" ]; then
-        # Present as a name but carrying no {ref,...}: a lock entry we
-        # cannot compare. Report it rather than scoring it as unchanged.
+        # Locked but with no ref: report it rather than count it as unchanged.
         printf '  %-24s %s\n' "$dep" "locked, but no ref found to compare"
     elif [ -z "$before_ref" ]; then
         printf '  %-24s %s -> %s  (newly locked)\n' \

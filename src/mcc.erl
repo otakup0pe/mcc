@@ -1,35 +1,10 @@
 %% @author Jonathan Freedman
 %% @copyright (c) 2012-2026 Jonathan Freedman
 %%
-%% Merge order (lowest priority to highest):
-%%
-%%   app_env < [overlay layers band] < os_env < override
-%%
-%% The overlay layers band is an ordered list of layers resolved at init
-%% (and re-resolved on rehash). Within the band, layers are merged in the
-%% order they appear -- later layers win over earlier ones. The band is
-%% built as:
-%%
-%%   1. A synthesized read-only "legacy" layer, present whenever the
-%%      historic `overlay_file' and/or `yaml_file' config keys are set.
-%%      It folds the consult overlay_file then the yaml_file, preserving
-%%      the exact pre-layers behavior and priority position (between
-%%      app_env and os_env). This is a SHIM: configs using only the
-%%      legacy keys behave byte-identically to before layers existed.
-%%
-%%   2. The explicit `overlay_layers' config list, in declaration order.
-%%      Each spec is a map #{name, file, format, writable}. Explicit
-%%      layers sit ABOVE the legacy layer, so an explicit layer wins over
-%%      a legacy file when both define the same key -- the natural upgrade
-%%      path (add an explicit writable layer over an existing ansible
-%%      overlay_file without changing precedence of the base file).
-%%
-%% `override' (mcc:set/3, in-memory, non-persistent) stays at the top and
-%% os_env stays above the whole band, exactly as before.
-%%
-%% Writable layers (writable => true, consult only) are rewritten
-%% atomically through the gen_server via mcc:set/4 and mcc:unset/3; all
-%% writes serialize through handle_call.
+%% Merge order, lowest priority first:
+%%   app_env < overlay layers < os_env < override
+%% The layers are the read-only overlay_file/yaml_file layer, then
+%% `overlay_layers' in declaration order; later layers win.
 -module(mcc).
 -author('jonafree@gmail.com').
 -behaviour(gen_server).
@@ -206,9 +181,7 @@ rehash(#mcc_state{overlay = F,
                   yaml_overlay = YF,
                   override = OVC
 } = State) ->
-    %% Re-resolve the explicit layers each rehash so config changes and
-    %% newly-declared layers are picked up on the overlay_every poll. The
-    %% legacy files remain the synthesized first layer.
+    %% Re-resolved each rehash so newly declared layers are picked up.
     Layers = mcc_store:resolve_layers(F, YF, ?MCC_OVERLAY_LAYERS),
     S0 = rehash_appenv(State#mcc_state{overlay_layers = Layers}),
     S1 = rehash_osenv(S0),
@@ -219,16 +192,8 @@ rehash(#mcc_state{overlay = F,
                  C1
          end,
     LayerConfigs = [mcc_store:layer_read(L) || L <- Layers],
-    %% Compose from the bands ONLY. The seed used to be the previous
-    %% `config', i.e. this function's own last output -- and since the
-    %% merge path only ever cfgsets, nothing could ever leave the
-    %% composed config. That made the whole thing monotonic:
-    %% set(Ns, Key, undefined) cfgdels from `override' and still
-    %% answers ok, but the stale value survived in the seed forever, so
-    %% a key set once could never be unset. app_env and os_env are both
-    %% recomputed from live sources with a [] seed above, and the layer
-    %% band is re-read from disk, so `config' holds nothing that is not
-    %% derivable here.
+    %% Seeded with [], not the previous config: merging only adds keys,
+    %% so a key removed from every source must not survive in the seed.
     C0 = lists:foldl(MF, [], [AC] ++ LayerConfigs ++ [OS, OVC]),
     ok = mcc_store:render(C0),
     lists:foreach(notify_fun(S1#mcc_state.config), C0),
@@ -272,9 +237,8 @@ get(Name, Key, Default) when is_atom(Name), is_atom(Key) ->
 set(Name, Key, Value) when is_atom(Name), is_atom(Key) ->
     ok = gen_server:call(?MODULE, {set, Name, Key, Value}).
 
-%% set/4: when Opts carries a `layer' the value is written to that
-%% writable layer's file (atomically) and persists across restart. With
-%% no `layer' key it is identical to set/3 (in-memory override).
+%% With a `layer' opt, persists to that writable layer's file; without
+%% one, the same in-memory override as set/3.
 set(Name, Key, Value, Opts) when is_atom(Name), is_atom(Key), is_map(Opts) ->
     case maps:get(layer, Opts, undefined) of
         undefined ->
@@ -283,9 +247,8 @@ set(Name, Key, Value, Opts) when is_atom(Name), is_atom(Key), is_map(Opts) ->
             gen_server:call(?MODULE, {set, Name, Key, Value, Opts})
     end.
 
-%% unset/3: v1 requires a `layer' opt; removes the key from that writable
-%% layer's file and merged state. There is deliberately no override-layer
-%% delete.
+%% Removes the key from a writable layer's file. A `layer' opt is
+%% required; overrides are cleared with set/3 and `undefined'.
 unset(Name, Key, Opts) when is_atom(Name), is_atom(Key), is_map(Opts) ->
     case maps:get(layer, Opts, undefined) of
         undefined ->

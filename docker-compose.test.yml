@@ -5,15 +5,11 @@ services:
       context: .
       dockerfile: Dockerfile.test
     working_dir: /app
-    # Runs as the user that owns the bind-mounted tree, so nothing it writes
-    # there is root-owned. RUN_AS comes from the Makefile; the in-container
-    # guard refuses to run when it is left at root.
+    # RUN_AS (from the Makefile) keeps output in the bind-mounted tree non-root.
     user: "${RUN_AS:-0:0}"
     volumes:
       - .:/app
-      # A named volume inherits the content and mode of the image path it is
-      # created over. Both are empty and world-writable in the image, so
-      # any uid can build in them.
+      # New named volumes copy the image's empty, world-writable dirs.
       - test_build:/app/_build
       - test_home:/home/build
     command: ["make", "not-root", "test-local"]

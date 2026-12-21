@@ -4,10 +4,8 @@ RUN apt-get update && apt-get install -y make git curl && rm -rf /var/lib/apt/li
 
 WORKDIR /app
 
-# The erlang image tag pins Erlang but NOT rebar3, so an uninstalled
-# rebar3 drifts with the base image's build date. Pin the published
-# release escript. 3.28.0 fixes CVE-2026-103060 (first fixed in 3.27.2)
-# and reads TLS roots from the OS store rather than bundled Certifi.
+# The erlang image does not pin rebar3. Keep in step with CI;
+# 3.28.0 carries the fix for CVE-2026-103060.
 ARG REBAR3_VERSION=3.28.0
 RUN curl -fsSL https://github.com/erlang/rebar3/releases/download/${REBAR3_VERSION}/rebar3 \
     -o /usr/local/bin/rebar3 && chmod +x /usr/local/bin/rebar3 \
@@ -15,9 +13,7 @@ RUN curl -fsSL https://github.com/erlang/rebar3/releases/download/${REBAR3_VERSI
 
 COPY . .
 
-# The test container runs as the invoking host user: an arbitrary uid with
-# no passwd entry. It can write into an open directory but cannot retime or
-# re-mode files root left there, so the build volume has to start empty.
+# Tests run as an arbitrary host uid, so these start empty and world-writable.
 ENV HOME=/home/build
 RUN rm -rf /app/_build \
     && mkdir -p /app/_build /home/build \

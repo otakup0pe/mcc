@@ -5,8 +5,7 @@ ROOT_DIR:=$(shell dirname $(realpath $(lastword $(MAKEFILE_LIST))))
 
 REBAR3 ?= rebar3
 COMPOSE ?= docker compose -f docker-compose.test.yml
-# The container builds into the bind-mounted tree, so it runs as the invoking
-# user. docker-compose.test.yml reads RUN_AS for that.
+# The test container runs as the invoking user (read by docker-compose.test.yml).
 export RUN_AS ?= $(shell id -u):$(shell id -g)
 
 all: compile
@@ -25,9 +24,7 @@ docker-test: docker-build
 test-local: local-eunit local-dialyzer
 	$(REBAR3) cover
 
-# The compose service runs this before anything that builds: it bind-mounts
-# the tree, and build output that root owns there cannot be reused or
-# removed by the tree's owner.
+# Keeps root-owned build output out of the bind-mounted tree.
 not-root:
 	@sh scripts/check-not-root
 
@@ -56,15 +53,9 @@ distclean: clean
 	rm -rf _build
 	$(COMPOSE) down -v
 
-# Unlock before resolving because rebar3 upgrade can leave git branch
-# dependencies pinned to stale refs while still exiting successfully.
-# `unlock --all` is required, not optional: rebar3 REJECTS the bare
-# `rebar3 unlock` form, so dropping the flag means nothing un-pins and
-# the bump resolves against the refs already in rebar.lock.
-# verify-erlang-lock then reports which refs actually MOVED, against the
-# baseline snapshotted before the container runs -- a missing dep is
-# fatal, an unchanged ref is not (a dep already at its tip correctly
-# does not move).
+# Bump git deps (all, or DEP=name). Unlock first: `rebar3 upgrade` can
+# keep branch deps on stale refs, and bare `rebar3 unlock` is rejected.
+# verify-erlang-lock then reports which refs moved.
 dev-upgrade: docker-build
 	@mkdir -p _build
 	@sh scripts/verify-erlang-lock --snapshot > _build/rebar-lock.before

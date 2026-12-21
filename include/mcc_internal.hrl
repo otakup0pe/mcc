@@ -3,10 +3,7 @@
 -record(mcc_state, {os_env=[], app_env=[], override=[], config=[], overlay, overlay_every, overlay_last, tref, yaml_overlay, overlay_layers=[]}).
 -record(mcc_event_state, {mod, state}).
 
-%% A resolved overlay layer. `legacy' layers synthesize the historic
-%% overlay_file / yaml_file keys; explicit layers come from the
-%% `overlay_layers' config key. Merge order within the layers band is
-%% legacy first, then explicit layers in declaration order.
+%% `legacy' marks the layer built from overlay_file/yaml_file.
 -record(mcc_layer, {name, file, format = consult, writable = false, legacy = false, yaml_file}).
 
 -define(MCC_OVERLAY_FILE, mcc_util:app_env(mcc, overlay_file, code:root_dir() ++ "/etc/overlay.config")).

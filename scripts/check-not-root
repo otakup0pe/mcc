@@ -1,7 +1,5 @@
 #!/bin/sh
-# Body of `make not-root'. Refuses to build as root and reports the uid it
-# did run as, plus the paths that have to be writable for that uid.
-# Root-owned build output cannot be reused or removed by the tree's owner.
+# `make not-root': refuse uid 0, then check the build paths are writable.
 set -eu
 
 uid="$(id -u)"
@@ -20,8 +18,8 @@ cache="${REBAR_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/rebar3
 for dir in "$(pwd)/_build" "$cache"; do
     mkdir -p "$dir" 2>/dev/null || true
     probe="$dir/.not-root-probe.$$"
-    # touch, not a redirection on `:': a failed redirection on a special
-    # builtin exits the shell before the message below can print.
+    # touch, not `: >': a failed redirection on a special builtin exits
+    # the shell before the error below can print.
     if ! touch "$probe" 2>/dev/null; then
         echo "ERROR: $dir is not writable by uid $uid" >&2
         ls -ld "$dir" >&2 || true

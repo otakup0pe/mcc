@@ -13,23 +13,8 @@
 -compile(export_all).
 -endif.
 
-%%--------------------------------------------------------------------
-%% Layer resolution
-%%
-%% Turns the legacy overlay_file / yaml_file keys plus the explicit
-%% overlay_layers config list into an ordered list of #mcc_layer{}
-%% records. Order = merge order within the layers band (lowest priority
-%% first): the synthesized legacy layer sits first, followed by the
-%% explicit layers in declaration order. Explicit layers therefore win
-%% over legacy files, and each explicit layer wins over the ones
-%% declared before it. os_env and override still sit above the whole
-%% band (applied by mcc:rehash/1).
-%%
-%% v1 restriction: a writable layer must use the consult format. A
-%% writable => true, format => yaml spec is rejected here (logged and
-%% dropped) so it can never reach the write path.
-%%--------------------------------------------------------------------
-
+%% Returned in merge order: the legacy layer, then explicit layers as
+%% declared. Invalid specs, including writable yaml, are logged and dropped.
 resolve_layers(OverlayFile, YamlFile, Specs) ->
     Legacy = legacy_layer(OverlayFile, YamlFile),
     Explicit = resolve_specs(Specs, []),
@@ -80,15 +65,7 @@ resolve_spec(Spec) ->
                             writable = Writable, legacy = false}}
     end.
 
-%%--------------------------------------------------------------------
-%% Layer reading (broken-world tolerant)
-%%
-%% A missing or corrupt layer file NEVER breaks startup or rehash: the
-%% offending layer is treated as empty and a warning is logged. The
-%% legacy layer folds its consult file then its yaml file, matching the
-%% historic overlay_file-then-yaml_file behavior exactly.
-%%--------------------------------------------------------------------
-
+%% A missing or unreadable layer reads as empty so it cannot block startup.
 layer_read(#mcc_layer{legacy = true, file = OverlayFile, yaml_file = YamlFile}) ->
     overlay_read(OverlayFile) ++ yaml_read(YamlFile);
 layer_read(#mcc_layer{format = consult, file = File}) ->
@@ -96,16 +73,8 @@ layer_read(#mcc_layer{format = consult, file = File}) ->
 layer_read(#mcc_layer{format = yaml, file = File}) ->
     yaml_read(File).
 
-%%--------------------------------------------------------------------
-%% Atomic writes to a consult layer file
-%%
-%% layer_write/4 and layer_delete/3 read the current file, apply the
-%% delta against the on-disk terms, and rewrite the whole file
-%% atomically (temp file in the same directory + rename). A corrupt
-%% existing file is treated as empty (warned) rather than blocking the
-%% write.
-%%--------------------------------------------------------------------
-
+%% Read-modify-write of the whole file; the rename keeps it atomic. A
+%% corrupt file is replaced rather than blocking the write.
 layer_write(File, Namespace, Key, Value) ->
     Terms0 = overlay_read(File),
     Terms1 = mcc_util:cfgset(Namespace, Key, Value, Terms0),
