@@ -1,12 +1,17 @@
 %% @author Jonathan Freedman
 %% @copyright (c) 2012-2026 Jonathan Freedman
+%%
+%% Merge order, lowest priority first:
+%%   app_env < overlay layers < os_env < override
+%% The layers are the read-only overlay_file/yaml_file layer, then
+%% `overlay_layers' in declaration order; later layers win.
 -module(mcc).
 -author('jonafree@gmail.com').
 -behaviour(gen_server).
 
 -export([start_link/0, start/0, rehash/0, flush/0]).
 -export([init/1, handle_cast/2, handle_call/3, handle_info/2, terminate/2, code_change/3]).
--export([set/3, get/3, list/0, list/1, all/0, info/0]).
+-export([set/3, set/4, unset/3, get/3, list/0, list/1, all/0, info/0]).
 -ifdef(TEST).
 -compile(export_all).
 -endif.
@@ -47,9 +52,12 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 init([]) ->
+    Overlay = p_overlay_file("MCC_OVERLAY_FILE", ?MCC_OVERLAY_FILE),
+    Yaml = p_overlay_file("MCC_YAML", ?MCC_YAML_FILE),
     S0 = #mcc_state{
-            overlay = p_overlay_file("MCC_OVERLAY_FILE", ?MCC_OVERLAY_FILE),
-            yaml_overlay = p_overlay_file("MCC_YAML", ?MCC_YAML_FILE),
+            overlay = Overlay,
+            yaml_overlay = Yaml,
+            overlay_layers = mcc_store:resolve_layers(Overlay, Yaml, ?MCC_OVERLAY_LAYERS),
             overlay_every = ?MCC_OVERLAY_EVERY
            },
     {ok, timer(rehash(S0))}.
@@ -131,6 +139,12 @@ handle_info(rehash, State) ->
 
 handle_call({set, Name, Key, Value}, _From, State) ->
     {reply, ok, p_set(Name, Key, Value, State)};
+handle_call({set, Name, Key, Value, Opts}, _From, State) ->
+    {Reply, NewState} = p_set_layer(Name, Key, Value, Opts, State),
+    {reply, Reply, NewState};
+handle_call({unset, Name, Key, Opts}, _From, State) ->
+    {Reply, NewState} = p_unset_layer(Name, Key, Opts, State),
+    {reply, Reply, NewState};
 handle_call(list, _From, State) ->
     {reply, p_list(State), State};
 handle_call({list, Name}, _From, State) ->
@@ -148,9 +162,16 @@ code_change(_, State, _) ->
     {ok, State}.
 
 p_info(State) ->
+    Layers = [ [{name, L#mcc_layer.name},
+                {file, L#mcc_layer.file},
+                {format, L#mcc_layer.format},
+                {writable, L#mcc_layer.writable},
+                {legacy, L#mcc_layer.legacy}]
+               || L <- State#mcc_state.overlay_layers ],
     {ok, [
           {overlay, State#mcc_state.overlay},
-          {yaml, State#mcc_state.yaml_overlay}
+          {yaml, State#mcc_state.yaml_overlay},
+          {layers, Layers}
          ]}.
 
 p_tick(State) ->
@@ -160,25 +181,23 @@ rehash(#mcc_state{overlay = F,
                   yaml_overlay = YF,
                   override = OVC
 } = State) ->
-    S0 = rehash_appenv(State),
+    %% Re-resolved each rehash so newly declared layers are picked up.
+    Layers = mcc_store:resolve_layers(F, YF, ?MCC_OVERLAY_LAYERS),
+    S0 = rehash_appenv(State#mcc_state{overlay_layers = Layers}),
     S1 = rehash_osenv(S0),
     #mcc_state{app_env = AC,
-	       os_env = OS,
-	       config = MC} = S1,
+	       os_env = OS} = S1,
     MF = fun(Layer, Config) ->
                  C1 =lists:foldl(fun merge_fun/2, Config, Layer),
                  C1
          end,
-    C0 = lists:foldl(MF, MC, [
-			      AC,
-			      mcc_store:overlay_read(F),
-			      mcc_store:yaml_read(YF),
-			      OS,
-			      OVC
-			     ]),
+    LayerConfigs = [mcc_store:layer_read(L) || L <- Layers],
+    %% Seeded with [], not the previous config: merging only adds keys,
+    %% so a key removed from every source must not survive in the seed.
+    C0 = lists:foldl(MF, [], [AC] ++ LayerConfigs ++ [OS, OVC]),
     ok = mcc_store:render(C0),
     lists:foreach(notify_fun(S1#mcc_state.config), C0),
-    S1#mcc_state{config = C0}.
+    S1#mcc_state{config = C0, overlay_layers = Layers}.
 
 
 merge_namespace_fun(Name) ->
@@ -218,6 +237,26 @@ get(Name, Key, Default) when is_atom(Name), is_atom(Key) ->
 set(Name, Key, Value) when is_atom(Name), is_atom(Key) ->
     ok = gen_server:call(?MODULE, {set, Name, Key, Value}).
 
+%% With a `layer' opt, persists to that writable layer's file; without
+%% one, the same in-memory override as set/3.
+set(Name, Key, Value, Opts) when is_atom(Name), is_atom(Key), is_map(Opts) ->
+    case maps:get(layer, Opts, undefined) of
+        undefined ->
+            set(Name, Key, Value);
+        _Layer ->
+            gen_server:call(?MODULE, {set, Name, Key, Value, Opts})
+    end.
+
+%% Removes the key from a writable layer's file. A `layer' opt is
+%% required; overrides are cleared with set/3 and `undefined'.
+unset(Name, Key, Opts) when is_atom(Name), is_atom(Key), is_map(Opts) ->
+    case maps:get(layer, Opts, undefined) of
+        undefined ->
+            {error, layer_required};
+        _Layer ->
+            gen_server:call(?MODULE, {unset, Name, Key, Opts})
+    end.
+
 p_set(Name, Key, Value, #mcc_state{override = Override} = State) ->
     OC = if Value == undefined ->
                  mcc_util:cfgdel(Name, Key, Override);
@@ -225,6 +264,44 @@ p_set(Name, Key, Value, #mcc_state{override = Override} = State) ->
                  mcc_util:cfgset(Name, Key, Value, Override)
          end,
     rehash(State#mcc_state{override = OC}).
+
+p_set_layer(Name, Key, Value, Opts, State) ->
+    LayerName = maps:get(layer, Opts, undefined),
+    case find_writable_layer(LayerName, State) of
+        {ok, #mcc_layer{file = File}} ->
+            case mcc_store:layer_write(File, Name, Key, Value) of
+                ok ->
+                    {ok, rehash(State)};
+                {error, _} = Error ->
+                    {Error, State}
+            end;
+        {error, _} = Error ->
+            {Error, State}
+    end.
+
+p_unset_layer(Name, Key, Opts, State) ->
+    LayerName = maps:get(layer, Opts, undefined),
+    case find_writable_layer(LayerName, State) of
+        {ok, #mcc_layer{file = File}} ->
+            case mcc_store:layer_delete(File, Name, Key) of
+                ok ->
+                    {ok, rehash(State)};
+                {error, _} = Error ->
+                    {Error, State}
+            end;
+        {error, _} = Error ->
+            {Error, State}
+    end.
+
+find_writable_layer(LayerName, #mcc_state{overlay_layers = Layers}) ->
+    case lists:keyfind(LayerName, #mcc_layer.name, Layers) of
+        false ->
+            {error, unknown_layer};
+        #mcc_layer{writable = false} ->
+            {error, layer_not_writable};
+        #mcc_layer{writable = true} = Layer ->
+            {ok, Layer}
+    end.
 
 p_list(#mcc_state{config = C}) ->
     F = fun

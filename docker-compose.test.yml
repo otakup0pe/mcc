@@ -5,15 +5,18 @@ services:
       context: .
       dockerfile: Dockerfile.test
     working_dir: /app
+    # RUN_AS (from the Makefile) keeps output in the bind-mounted tree non-root.
+    user: "${RUN_AS:-0:0}"
     volumes:
       - .:/app
-      - build_cache:/app/_build
-      - rebar3_cache:/root/.cache/rebar3
-    command: ["make", "test-local"]
+      # New named volumes copy the image's empty, world-writable dirs.
+      - test_build:/app/_build
+      - test_home:/home/build
+    command: ["make", "not-root", "test-local"]
 
 volumes:
-  build_cache:
-  rebar3_cache:
+  test_build:
+  test_home:
 
 networks:
   default:

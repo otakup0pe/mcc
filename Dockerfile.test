@@ -1,17 +1,22 @@
-FROM erlang:27-slim
+FROM erlang:27.3.4.9-slim
 
 RUN apt-get update && apt-get install -y make git curl && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install rebar3 (prebuilt)
-ARG REBAR3_VERSION=3.24.0
+# The erlang image does not pin rebar3. Keep in step with CI;
+# 3.28.0 carries the fix for CVE-2026-103060.
+ARG REBAR3_VERSION=3.28.0
 RUN curl -fsSL https://github.com/erlang/rebar3/releases/download/${REBAR3_VERSION}/rebar3 \
-    -o /usr/local/bin/rebar3 && chmod +x /usr/local/bin/rebar3
-
-COPY rebar.config rebar.lock* ./
-RUN rebar3 get-deps || true
+    -o /usr/local/bin/rebar3 && chmod +x /usr/local/bin/rebar3 \
+    && rebar3 version
 
 COPY . .
 
-CMD ["make", "local-test"]
+# Tests run as an arbitrary host uid, so these start empty and world-writable.
+ENV HOME=/home/build
+RUN rm -rf /app/_build \
+    && mkdir -p /app/_build /home/build \
+    && chmod 1777 /app/_build /home/build
+
+CMD ["make", "test-local"]
