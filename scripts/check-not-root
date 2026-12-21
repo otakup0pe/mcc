@@ -1,0 +1,32 @@
+#!/bin/sh
+# Body of `make not-root'. Refuses to build as root and reports the uid it
+# did run as, plus the paths that have to be writable for that uid.
+# Root-owned build output cannot be reused or removed by the tree's owner.
+set -eu
+
+uid="$(id -u)"
+gid="$(id -g)"
+
+if [ "$uid" = 0 ]; then
+    echo "ERROR: refusing to build as root -- build output would be root-owned" >&2
+    exit 1
+fi
+
+echo "build user: uid=$uid gid=$gid home=${HOME:-unset}"
+
+# rebar3's package cache and base PLT hang off HOME, not off the project.
+cache="${REBAR_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/rebar3}"
+
+for dir in "$(pwd)/_build" "$cache"; do
+    mkdir -p "$dir" 2>/dev/null || true
+    probe="$dir/.not-root-probe.$$"
+    # touch, not a redirection on `:': a failed redirection on a special
+    # builtin exits the shell before the message below can print.
+    if ! touch "$probe" 2>/dev/null; then
+        echo "ERROR: $dir is not writable by uid $uid" >&2
+        ls -ld "$dir" >&2 || true
+        exit 1
+    fi
+    rm -f "$probe"
+    echo "writable: $dir"
+done
