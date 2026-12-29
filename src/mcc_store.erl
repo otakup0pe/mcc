@@ -200,11 +200,13 @@ header(Mod, Terms) ->
      {attribute, a(3), export, Namespaces}
     ].
 
+%% Loading over the current version keeps one callable throughout. Do not
+%% delete it first: until the load finishes, every mcc:get/3 would answer
+%% with its default.
 compile(Forms) ->
     case compile:forms(Forms) of
 	{ok, Mod, Code} ->
-	    code:purge(Mod),
-	    code:delete(Mod),
+	    _ = code:purge(Mod),
 	    {module, Mod} = code:load_binary(Mod, preloaded, Code),
 	    ok
     end.

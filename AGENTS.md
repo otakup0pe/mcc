@@ -95,11 +95,11 @@ consumer, not a refactor.
 
 | Module | Description |
 |--------|-------------|
-| `mcc` | `gen_server` holding merged state, plus the entire public API: `set/3`, `set/4`, `unset/3`, `get/3`, `list/0`, `list/1`, `all/0`, `info/0`, `rehash/0`, `flush/0` |
+| `mcc` | `gen_server` holding merged state, plus the entire public API: `set/3`, `set/4`, `unset/3`, `get/3`, `list/0`, `list/1`, `all/0`, `info/0`, `rehash/0` |
 | `mcc_store` | Layer resolution and file I/O: `resolve_layers/3`, `layer_read/1`, `layer_write/4`, `layer_delete/3`, plus `overlay_read/1` and `yaml_read/1` for the legacy formats, and `render/1` |
 | `mcc_util` | Env lookups and value handling: `app_env/3`, `os_env/3`, `verify/1`, `cfgget/4`, `cfgset/4`, `cfgdel/3`, `autoval/1` |
 | `mcc_event` | `gen_event` manager for config-change notifications: `add_sup_handler/2`, `delete_handler/1`, `notify/1` |
-| `mcc_shell` | `shellbeam` behaviour — interactive `cfglist` / `cfgget` / `cfgset` / `cfgflush` commands. Excluded from dialyzer (see below) |
+| `mcc_shell` | `shellbeam` behaviour — interactive `cfglist` / `cfgget` / `cfgset` commands. Excluded from dialyzer (see below) |
 | `mcc_app` | `application` callback |
 | `mcc_sup` | Top-level supervisor |
 

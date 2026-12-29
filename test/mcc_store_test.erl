@@ -94,3 +94,30 @@ render_compile_roundtrip_binary_test() ->
     Terms = [{app1, [{token, <<"abc123">>}]}],
     ok = mcc_store:render(Terms),
     ?assertEqual({ok, <<"abc123">>}, mcc_terms:app1(token)).
+
+%%--------------------------------------------------------------------
+%% render/1 under concurrent reads
+%%--------------------------------------------------------------------
+
+%% mcc:get/3 answers with the caller's default when mcc_terms is not
+%% loaded, so a write that unloads it, even briefly, looks to every
+%% reader like a key nobody set.
+render_keeps_config_readable_test() ->
+    Terms = fun(N) -> [{myns, [{stable, here}, {counter, N}]}] end,
+    ok = mcc_store:render(Terms(0)),
+    {Reader, Monitor} = spawn_monitor(fun() -> read_until_stopped(0) end),
+    lists:foreach(fun(N) -> ok = mcc_store:render(Terms(N)) end,
+                  lists:seq(1, 200)),
+    Reader ! stop,
+    receive
+        {'DOWN', Monitor, process, Reader, Reason} ->
+            ?assertMatch({reads, _}, Reason)
+    end.
+
+read_until_stopped(Reads) ->
+    here = mcc:get(myns, stable, missing),
+    receive
+        stop -> exit({reads, Reads})
+    after 0 ->
+        read_until_stopped(Reads + 1)
+    end.
